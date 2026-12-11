@@ -5,6 +5,7 @@ import { fork } from "child_process";
 import { FBClient } from "fb-messenger-e2ee";
 
 const isWorker = process.env.IS_WORKER === "true";
+const DB_FILE = "./tasks_db.json";
 
 // Helper: Convert Raw String Cookies to Valid Facebook AppState Array
 function convertCookiesToAppState(cookieString) {
@@ -53,7 +54,15 @@ if (isWorker) {
   // =========================================================
   // WORKER PROCESS (Isolated & Resilient Execution Unit)
   // =========================================================
-  const taskData = JSON.parse(process.env.TASK_DATA || "{}");
+  const taskNickname = process.env.TASK_NICKNAME || "";
+  let taskData = {};
+  try {
+    const db = JSON.parse(fs.readFileSync(DB_FILE, "utf8"));
+    taskData = db[taskNickname] || {};
+  } catch {
+    taskData = {};
+  }
+
   const { nickname, cookies, threadId, delay, prefix, messages } = taskData;
   const parsedMessages = (messages || "").split("\n").map(m => m.trim()).filter(m => m.length > 0);
 
@@ -64,6 +73,11 @@ if (isWorker) {
   const sleep = (sec) => new Promise((res) => setTimeout(res, sec * 1000));
 
   async function startWorkerTask() {
+    if (!nickname) {
+      sendLog("[TASK ERROR] Task data not found for worker.", "fail");
+      process.exit(1);
+    }
+
     sendLog(`[ENGINE INITIALIZING] Converting Cookies to AppState for ${nickname}...`, "info");
 
     const appStateArray = convertCookiesToAppState(cookies);
@@ -91,7 +105,7 @@ if (isWorker) {
       await client.connectE2EE(`./device_${nickname}.json`, userId);
       sendLog("[E2EE SYNC] Pre-Keys and Encryption Channels Active!", "success");
 
-      let rawTarget = threadId.trim();
+      let rawTarget = (threadId || "").trim();
       let finalTargetId = rawTarget.includes("@") ? rawTarget : `${rawTarget}@msgr`;
       let index = taskData.currentIndex || 0;
       const delaySec = parseInt(delay) || 20;
@@ -145,8 +159,6 @@ if (isWorker) {
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 
-  const DB_FILE = "./tasks_db.json";
-
   function loadDB() {
     if (!fs.existsSync(DB_FILE)) return {};
     try {
@@ -196,7 +208,7 @@ if (isWorker) {
       env: {
         ...process.env,
         IS_WORKER: "true",
-        TASK_DATA: JSON.stringify(db[nickname])
+        TASK_NICKNAME: nickname
       }
     });
 
