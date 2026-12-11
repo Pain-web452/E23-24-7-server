@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GC Lock Panel</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0b0f17;
+      color: #f3f4f6;
+      padding: 18px;
+    }
+    .box {
+      max-width: 560px;
+      margin: 0 auto;
+      background: #131b2b;
+      border: 1px solid #25334d;
+      border-radius: 14px;
+      padding: 18px;
+    }
+    h2 { margin: 0 0 12px; font-size: 1.2rem; }
+    label { display: block; margin: 12px 0 6px; font-size: 0.85rem; color: #9ca3af; }
+    input[type="text"], textarea {
+      width: 100%;
+      background: #0b101b;
+      color: #f3f4f6;
+      border: 1px solid #25334d;
+      border-radius: 9px;
+      padding: 10px 12px;
+      font-family: monospace;
+      font-size: 0.85rem;
+    }
+    textarea { min-height: 130px; resize: vertical; }
+    .checks { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+    .checks label { display: flex; align-items: center; gap: 6px; margin: 0; color: #e5e7eb; }
+    button {
+      width: 100%;
+      margin-top: 16px;
+      padding: 11px 14px;
+      border: 0;
+      border-radius: 9px;
+      background: #22c55e;
+      color: #052e16;
+      font-weight: 800;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    .out {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #0b101b;
+      border: 1px solid #25334d;
+      font-family: monospace;
+      font-size: 0.8rem;
+      white-space: pre-wrap;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>AppState + UID + GC Lock Panel</h2>
+    <form id="lockForm">
+      <label for="appstate">AppState JSON</label>
+      <textarea id="appstate" name="appstate" placeholder='[{"key":"c_user",...}]'></textarea>
+
+      <label for="uid">Group UID</label>
+      <input id="uid" name="uid" type="text" placeholder="Enter Group UID" required />
+
+      <label for="gcName">GC Lock Name</label>
+      <input id="gcName" name="gcName" type="text" placeholder="Enter GC Name to lock" />
+
+      <label for="dp">Group DP Lock Image</label>
+      <input id="dp" name="dp" type="file" accept="image/*" />
+
+      <div class="checks">
+        <label><input type="checkbox" id="lockName" checked /> Lock GC Name</label>
+        <label><input type="checkbox" id="lockDp" checked /> Lock GC DP</label>
+      </div>
+
+      <button type="submit">Save &amp; Lock GC</button>
+    </form>
+    <div class="out" id="outBox">Status: Loading...</div>
+  </div>
+
+  <script>
+    const form = document.getElementById("lockForm");
+    const outBox = document.getElementById("outBox");
+    let loaded = false;
+
+    async function pollStatus() {
+      try {
+        const r = await fetch("/api/status");
+        const d = await r.json();
+        if (!d.ok) return;
+        if (!loaded && d.cfg) {
+          document.getElementById("uid").value = d.cfg.uid || "";
+          document.getElementById("gcName").value = d.cfg.gcName || "";
+          document.getElementById("lockName").checked = Boolean(d.cfg.lockName);
+          document.getElementById("lockDp").checked = Boolean(d.cfg.lockDp);
+          loaded = true;
+        }
+        outBox.textContent =
+          `Logged In: ${d.status?.loggedIn ? "YES" : "NO"}\n` +
+          `Status: ${d.status?.lastMsg || "-"}\n` +
+          `Error: ${d.status?.lastErr || "None"}`;
+      } catch (e) {
+        outBox.textContent = "Status error: " + e.message;
+      }
+    }
+
+    pollStatus();
+    setInterval(pollStatus, 3000);
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      outBox.textContent = "Applying lock...";
+
+      const appRaw = document.getElementById("appstate").value.trim();
+      if (appRaw) {
+        try { JSON.parse(appRaw); } catch {
+          outBox.textContent = "Error: Invalid AppState JSON";
+          return;
+        }
+      }
+
+      const fd = new FormData();
+      if (appRaw) fd.append("appstate", appRaw);
+      fd.append("uid", document.getElementById("uid").value.trim());
+      fd.append("gcName", document.getElementById("gcName").value);
+      fd.append("lockName", document.getElementById("lockName").checked);
+      fd.append("lockDp", document.getElementById("lockDp").checked);
+
+      const file = document.getElementById("dp").files[0];
+      if (file) fd.append("dp", file);
+
+      try {
+        const r = await fetch("/api/lock", { method: "POST", body: fd });
+        const d = await r.json();
+        outBox.textContent = d.ok ? (d.msg || "Saved & Lock applied.") : ("Error: " + (d.error || "Failed"));
+        await pollStatus();
+      } catch (err) {
+        outBox.textContent = "Request failed: " + err.message;
+      }
+    });
+  </script>
+</body>
+</html>
